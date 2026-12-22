@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 import time
 
-from voice_loop.audio import FRAME_MS, Signal, frames, mix, silence, speech_like
+from voice_loop.audio import FRAME_MS, Signal, frames, mix, noise, silence, speech_like
 from voice_loop.controller import Controller, State
 from voice_loop.stages import Asr, LanguageModel, ScriptedAsr, ScriptedModel, ScriptedSpeech, Speech
 from voice_loop.vad import EnergyVad
@@ -55,6 +55,12 @@ class Pipeline:
                 mic_index += 1
                 if self.realtime:
                     time.sleep(self.frame_ms / 1000.0)
+                if event["speech_started"] and self.controller.state in (State.THINKING, State.SPEAKING):
+                    stage = "model_stream" if self.controller.state == State.THINKING else "speech_stream"
+                    self.controller.note_cancellation(stage, now_ms(), turn)
+                    self.controller.barge_in(turn, now_ms(), "user_speech")
+                    break
+
             if not model_done and speech_stream is None:
                 try:
                     token = next(model_stream)
@@ -99,3 +105,18 @@ class Pipeline:
 
     def clean_turn(self, speech_ms: int = 900, tail_ms: int = 400) -> None:
         self.run_turn(mix(silence(200), speech_like(speech_ms), silence(tail_ms)))
+
+    def barge_turn(self, speech_ms: int = 900, gap_ms: int = 120, barge_ms: int = 900) -> None:
+        user = mix(silence(200), speech_like(speech_ms), silence(gap_ms))
+        mic = mix(silence(200 + speech_ms + gap_ms), speech_like(barge_ms, pitch=220.0))
+        self.run_turn(user, mic)
+
+    def noise_turn(self, speech_ms: int = 900, noise_ms: int = 2500) -> None:
+        user = mix(silence(200), speech_like(speech_ms), silence(300))
+        mic = mix(silence(200 + speech_ms + 100), noise(noise_ms, amplitude=0.012))
+        self.run_turn(user, mic)
+
+    def second_speaker_turn(self, speech_ms: int = 900, other_ms: int = 2000) -> None:
+        user = mix(silence(200), speech_like(speech_ms), silence(300))
+        mic = mix(silence(200 + speech_ms + 100), speech_like(other_ms, pitch=95.0, amplitude=0.05))
+        self.run_turn(user, mic)
