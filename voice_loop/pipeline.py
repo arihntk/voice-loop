@@ -17,7 +17,7 @@ class Pipeline:
     frame_ms: int = FRAME_MS
     realtime: bool = True
 
-    def run_turn(self, user_audio: Signal) -> None:
+    def run_turn(self, user_audio: Signal, mic_audio: Signal | None = None) -> None:
         started = time.perf_counter()
 
         def now_ms() -> float:
@@ -40,6 +40,8 @@ class Pipeline:
         self.controller.note_asr(turn, now_ms(), transcript)
         turn.transcript = transcript
 
+        mic_frames = frames(mic_audio, self.frame_ms) if mic_audio is not None else []
+        mic_index = 0
         self.vad.reset()
         model_stream = self.model.stream(transcript)
         speech_stream = None
@@ -48,6 +50,11 @@ class Pipeline:
         model_done = False
 
         while True:
+            if mic_index < len(mic_frames):
+                event = self.vad.push(mic_frames[mic_index], mic_index)
+                mic_index += 1
+                if self.realtime:
+                    time.sleep(self.frame_ms / 1000.0)
             if not model_done and speech_stream is None:
                 try:
                     token = next(model_stream)
@@ -67,21 +74,24 @@ class Pipeline:
                     speech_stream = self.speech.stream("".join(buffer))
                     buffer = []
                     continue
-                break
+                if mic_index >= len(mic_frames):
+                    break
+                continue
 
             if speech_stream is not None:
                 try:
                     next(speech_stream)
                 except StopIteration:
                     speech_stream = None
-                    if model_done and not buffer:
+                    if model_done and not buffer and mic_index >= len(mic_frames):
                         break
                     continue
                 if turn.first_audio_ms is None:
                     self.controller.note_first_audio(turn, now_ms())
                 continue
 
-            break
+            if model_done and mic_index >= len(mic_frames):
+                break
 
         turn.reply = "".join(reply_parts)
         self.controller.finish_turn()
