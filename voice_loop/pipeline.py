@@ -1,0 +1,91 @@
+from dataclasses import dataclass, field
+import time
+
+from voice_loop.audio import FRAME_MS, Signal, frames, mix, silence, speech_like
+from voice_loop.controller import Controller, State
+from voice_loop.stages import Asr, LanguageModel, ScriptedAsr, ScriptedModel, ScriptedSpeech, Speech
+from voice_loop.vad import EnergyVad
+
+
+@dataclass
+class Pipeline:
+    asr: Asr = field(default_factory=ScriptedAsr)
+    model: LanguageModel = field(default_factory=ScriptedModel)
+    speech: Speech = field(default_factory=ScriptedSpeech)
+    vad: EnergyVad = field(default_factory=EnergyVad)
+    controller: Controller = field(default_factory=Controller)
+    frame_ms: int = FRAME_MS
+    realtime: bool = True
+
+    def run_turn(self, user_audio: Signal) -> None:
+        started = time.perf_counter()
+
+        def now_ms() -> float:
+            return (time.perf_counter() - started) * 1000.0
+
+        self.vad.reset()
+        speech_end_frame: int | None = None
+        for index, frame in enumerate(frames(user_audio, self.frame_ms)):
+            event = self.vad.push(frame, index)
+            if event["speech"]:
+                speech_end_frame = index
+            if self.realtime:
+                time.sleep(self.frame_ms / 1000.0)
+        if speech_end_frame is None:
+            return
+        speech_end_ms = (speech_end_frame + 1) * self.frame_ms
+        turn = self.controller.begin_turn(len(self.controller.turns), speech_end_ms)
+
+        transcript = self.asr.transcribe(user_audio)
+        self.controller.note_asr(turn, now_ms(), transcript)
+        turn.transcript = transcript
+
+        self.vad.reset()
+        model_stream = self.model.stream(transcript)
+        speech_stream = None
+        buffer: list[str] = []
+        reply_parts: list[str] = []
+        model_done = False
+
+        while True:
+            if not model_done and speech_stream is None:
+                try:
+                    token = next(model_stream)
+                except StopIteration:
+                    model_done = True
+                    token = None
+                if token is not None:
+                    if turn.first_token_ms is None:
+                        self.controller.note_first_token(turn, now_ms())
+                    buffer.append(token)
+                    reply_parts.append(token)
+                    if len("".join(buffer).split()) >= 2 or token.endswith((".", "!", "?")):
+                        speech_stream = self.speech.stream("".join(buffer))
+                        buffer = []
+                    continue
+                if buffer:
+                    speech_stream = self.speech.stream("".join(buffer))
+                    buffer = []
+                    continue
+                break
+
+            if speech_stream is not None:
+                try:
+                    next(speech_stream)
+                except StopIteration:
+                    speech_stream = None
+                    if model_done and not buffer:
+                        break
+                    continue
+                if turn.first_audio_ms is None:
+                    self.controller.note_first_audio(turn, now_ms())
+                continue
+
+            break
+
+        turn.reply = "".join(reply_parts)
+        self.controller.finish_turn()
+        self.controller.state = State.IDLE
+
+    def clean_turn(self, speech_ms: int = 900, tail_ms: int = 400) -> None:
+        self.run_turn(mix(silence(200), speech_like(speech_ms), silence(tail_ms)))
