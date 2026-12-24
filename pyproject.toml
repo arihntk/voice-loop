@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "voice-loop"
 version = "0.1.0"
 description = "A cascaded voice loop with barge in, cancellation and per stage latency, after Chen et al. 2025"
+readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.26"]
 
