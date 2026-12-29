@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 import time
 
-from voice_loop.audio import FRAME_MS, Signal, frames, mix, noise, silence, speech_like
+from voice_loop.audio import FRAME_MS, Signal, concat, frames, mix, noise, silence, speech_like
 from voice_loop.controller import Controller, State
 from voice_loop.stages import Asr, LanguageModel, ScriptedAsr, ScriptedModel, ScriptedSpeech, Speech
 from voice_loop.vad import EnergyVad
@@ -31,6 +31,11 @@ class Pipeline:
                 speech_end_frame = index
             if self.realtime:
                 time.sleep(self.frame_ms / 1000.0)
+            if event["speech_ended"]:
+                last = self.vad.state.last_speech_frame
+                if last is not None:
+                    speech_end_frame = last
+                break
         if speech_end_frame is None:
             return
         speech_end_ms = (speech_end_frame + 1) * self.frame_ms
@@ -41,7 +46,7 @@ class Pipeline:
         turn.transcript = transcript
 
         mic_frames = frames(mic_audio, self.frame_ms) if mic_audio is not None else []
-        mic_index = 0
+        mic_index = min(len(mic_frames), (speech_end_frame or 0) + 1)
         self.vad.reset()
         model_stream = self.model.stream(transcript)
         speech_stream = None
@@ -104,19 +109,19 @@ class Pipeline:
         self.controller.state = State.IDLE
 
     def clean_turn(self, speech_ms: int = 900, tail_ms: int = 400) -> None:
-        self.run_turn(mix(silence(200), speech_like(speech_ms), silence(tail_ms)))
+        self.run_turn(concat(silence(200), speech_like(speech_ms), silence(tail_ms)))
 
-    def barge_turn(self, speech_ms: int = 900, gap_ms: int = 120, barge_ms: int = 900) -> None:
-        user = mix(silence(200), speech_like(speech_ms), silence(gap_ms))
-        mic = mix(silence(200 + speech_ms + gap_ms), speech_like(barge_ms, pitch=220.0))
+    def barge_turn(self, speech_ms: int = 900, gap_ms: int = 400, barge_ms: int = 900) -> None:
+        user = concat(silence(200), speech_like(speech_ms), silence(gap_ms))
+        mic = concat(silence(200 + speech_ms + gap_ms), speech_like(barge_ms, pitch=220.0))
         self.run_turn(user, mic)
 
     def noise_turn(self, speech_ms: int = 900, noise_ms: int = 2500) -> None:
-        user = mix(silence(200), speech_like(speech_ms), silence(300))
-        mic = mix(silence(200 + speech_ms + 100), noise(noise_ms, amplitude=0.012))
+        user = concat(silence(200), speech_like(speech_ms), silence(300))
+        mic = concat(silence(200 + speech_ms + 100), noise(noise_ms, amplitude=0.012))
         self.run_turn(user, mic)
 
     def second_speaker_turn(self, speech_ms: int = 900, other_ms: int = 2000) -> None:
-        user = mix(silence(200), speech_like(speech_ms), silence(300))
-        mic = mix(silence(200 + speech_ms + 100), speech_like(other_ms, pitch=95.0, amplitude=0.05))
+        user = concat(silence(200), speech_like(speech_ms), silence(300))
+        mic = concat(silence(200 + speech_ms + 100), speech_like(other_ms, pitch=95.0, amplitude=0.05))
         self.run_turn(user, mic)

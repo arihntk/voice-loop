@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import statistics
 
-from voice_loop.audio import mix, noise, silence, speech_like
+from voice_loop.audio import concat, mix, noise, silence, speech_like
 from voice_loop.pipeline import Pipeline
 from voice_loop.vad import EnergyVad
 
@@ -65,8 +65,8 @@ def noise_sweep(amplitudes: tuple[float, ...] = (0.012, 0.03, 0.05, 0.08)) -> li
         for label, adaptive in (("fixed", False), ("adaptive", True)):
             pipeline = Pipeline()
             pipeline.vad = EnergyVad(adaptive=adaptive)
-            user = mix(silence(200), speech_like(900), silence(300))
-            mic = mix(silence(1200), noise(2500, amplitude=amplitude))
+            user = concat(silence(200), speech_like(900), silence(300))
+            mic = concat(silence(1200), noise(2500, amplitude=amplitude))
             pipeline.run_turn(user, mic)
             row[label] = len(pipeline.controller.barges)
         rows.append(row)

@@ -19,7 +19,9 @@ The demo runs one clean turn and prints the stage timings. `barge` runs a turn w
 
 `results/latency.md` holds the stage timings and the interruption behaviour, with the command that produced it at the top.
 
-On a clean turn the recogniser finishes about 8 ms after the end of the user's speech, the first model token arrives about 10 ms after it, and the first audio frame is emitted about 14 ms after it. A barge in is detected and acted on about 92 ms after the user starts speaking again, and both the model stream and the speech stream are cancelled.
+On a clean turn the recogniser finishes about 251 ms after the end of the user's speech, the first model token arrives about 253 ms after it, and the first audio frame is emitted about 256 ms after it. A barge in is detected and acted on about 767 ms after the user's last speech frame, and both the model stream and the speech stream are cancelled.
+
+Those figures are larger than an earlier version of this file reported, and the earlier version was wrong in a way worth naming: it measured from the moment the detector declared the turn over rather than from the last frame of speech, which hid the endpointing delay entirely. Almost all of the 251 ms is that delay. Twelve hangover frames at 20 ms each, 240 ms, is the price of not cutting the user off at the first pause, and the number now says so instead of hiding it.
 
 False interruptions are where this build shows its limit. Five attempts with background noise produce no interruption at all, but five attempts with a second speaker in the room produce five, because the detector is an energy threshold and cannot tell one voice from another. A confirmation window was tried as a fix, requiring a run of speech frames before cancelling, at one, five, eight and twelve frames. It changed the false interruption count not at all and only added delay, from 92 ms to 326 ms, because a second speaker is sustained speech rather than a transient. Separating two voices needs a speaker cue, not a longer gate.
 

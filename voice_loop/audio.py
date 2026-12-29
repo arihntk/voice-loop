@@ -48,6 +48,13 @@ def mix(*signals: Signal) -> Signal:
     return Signal(np.clip(out, -1.0, 1.0).astype(np.float32), rate)
 
 
+def concat(*signals: Signal) -> Signal:
+    if not signals:
+        return silence(0)
+    rate = signals[0].sample_rate
+    return Signal(np.concatenate([signal.samples for signal in signals]).astype(np.float32), rate)
+
+
 def pad_to(signal: Signal, ms: int) -> Signal:
     target = int(signal.sample_rate * ms / 1000)
     if len(signal.samples) >= target:
