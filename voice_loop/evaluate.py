@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import statistics
 
-from voice_loop.audio import concat, mix, noise, silence, speech_like
+from voice_loop.audio import concat, frames, mix, noise, silence, speech_like
 from voice_loop.pipeline import Pipeline
 from voice_loop.vad import EnergyVad
 
@@ -73,6 +73,36 @@ def noise_sweep(amplitudes: tuple[float, ...] = (0.012, 0.03, 0.05, 0.08)) -> li
     return rows
 
 
+def hangover_sweep(hangovers: tuple[int, ...] = (4, 6, 8, 9, 10, 11, 12, 16)) -> list[dict]:
+    rows = []
+    for hangover in hangovers:
+        pipeline = Pipeline()
+        pipeline.vad = EnergyVad(hangover_frames=hangover)
+        pipeline.clean_turn()
+        first_audio = pipeline.controller.turns[-1].first_audio_ms if pipeline.controller.turns else None
+        probe = EnergyVad(hangover_frames=hangover)
+        lead_frames = 10
+        speech_frames = 25
+        pause_frames = 7
+        audio = concat(silence(200), speech_like(500), silence(150), speech_like(500), silence(500))
+        ended_inside_pause = False
+        resumed = False
+        for index, frame in enumerate(frames(audio)):
+            event = probe.push(frame, index)
+            if event["speech_ended"] and lead_frames + speech_frames <= index < lead_frames + speech_frames + pause_frames + hangover:
+                ended_inside_pause = True
+            elif ended_inside_pause and event["speech"]:
+                resumed = True
+        rows.append(
+            {
+                "hangover": hangover,
+                "latency": first_audio,
+                "cut_off": 1 if resumed else 0,
+            }
+        )
+    return rows
+
+
 def run(output: str | Path = DEFAULT_OUTPUT) -> dict:
     scenarios = [
         Scenario("clean turn", 5, lambda p: p.clean_turn(), False),
@@ -81,13 +111,13 @@ def run(output: str | Path = DEFAULT_OUTPUT) -> dict:
         Scenario("second speaker", 5, lambda p: p.second_speaker_turn(), False),
     ]
     results = [_run_scenario(scenario) for scenario in scenarios]
-    report = {"results": results, "sweep": noise_sweep()}
+    report = {"results": results, "sweep": noise_sweep(), "hangover": hangover_sweep()}
     Path(output).parent.mkdir(parents=True, exist_ok=True)
-    Path(output).write_text(render(results, report["sweep"]))
+    Path(output).write_text(render(results, report["sweep"], report["hangover"]))
     return report
 
 
-def render(results: list[dict], sweep: list[dict] | None = None) -> str:
+def render(results: list[dict], sweep: list[dict] | None = None, hangover: list[dict] | None = None) -> str:
     lines = [
         "# Stage latency and interruption behaviour",
         "",
@@ -132,14 +162,30 @@ def render(results: list[dict], sweep: list[dict] | None = None) -> str:
             "## Background noise the fixed gate cannot survive",
             "",
             "The same scenario at rising noise levels, with the detector's fixed gate against one that calibrates a noise floor "
-            "from its first frames and keeps tracking it while nobody is speaking. Both never fire in silence, and only the "
-            "adaptive one holds its silence as the room gets louder:",
+            "from its first frames and keeps tracking it while nobody is speaking. The two agree at the quietest level and part "
+            "company above it, where the fixed gate interrupts every time and the adaptive one never does:",
             "",
             "| Noise amplitude | Fixed gate interruptions | Adaptive gate interruptions |",
             "| --- | ---: | ---: |",
             *[
                 f"| {row['amplitude']:.3f} | {row['fixed']} | {row['adaptive']} |"
                 for row in (sweep or [])
+            ],
+            "",
+            "## What the hangover costs and what it buys",
+            "",
+            "The hangover is how long the detector waits after the last speech frame before it declares the turn over. It is most of "
+            "the latency above, and it is the thing that stops the assistant interrupting the user at a breath. The last column is "
+            "whether the detector ended the turn at a 150 ms pause in the middle of the utterance and then heard speech again, which "
+            "is a cut off:",
+            "",
+            "| Hangover frames | Hangover ms | First audio ms | Cut off at the pause |",
+            "| ---: | ---: | ---: | ---: |",
+            *[
+                f"| {row['hangover']} | {row['hangover'] * 20} | {row['latency']:.1f} | {row['cut_off']} |"
+                if row["latency"] is not None
+                else f"| {row['hangover']} | {row['hangover'] * 20} | n/a | {row['cut_off']} |"
+                for row in (hangover or [])
             ],
             "",
             "What these numbers are not. The speech recogniser, the language model and the speech synthesiser are scripted "
