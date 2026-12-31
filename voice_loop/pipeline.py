@@ -13,6 +13,7 @@ class Pipeline:
     model: LanguageModel = field(default_factory=ScriptedModel)
     speech: Speech = field(default_factory=ScriptedSpeech)
     vad: EnergyVad = field(default_factory=EnergyVad)
+    mic_vad: EnergyVad = field(default_factory=EnergyVad)
     controller: Controller = field(default_factory=Controller)
     frame_ms: int = FRAME_MS
     realtime: bool = True
@@ -24,30 +25,43 @@ class Pipeline:
             return (time.perf_counter() - started) * 1000.0
 
         self.vad.reset()
+        self.mic_vad.reset()
+        mic_frames = frames(mic_audio, self.frame_ms) if mic_audio is not None else []
+        pending_barge = False
         speech_end_frame: int | None = None
         for index, frame in enumerate(frames(user_audio, self.frame_ms)):
             event = self.vad.push(frame, index)
             if event["speech"]:
                 speech_end_frame = index
+            if index < len(mic_frames):
+                mic_event = self.mic_vad.push(mic_frames[index], index)
+                if mic_event["speech"] and speech_end_frame is not None and index > speech_end_frame:
+                    pending_barge = True
             if self.realtime:
                 time.sleep(self.frame_ms / 1000.0)
             if event["speech_ended"]:
-                last = self.vad.state.last_speech_frame
-                if last is not None:
-                    speech_end_frame = last
                 break
+        last = self.vad.state.last_speech_frame
+        if last is not None:
+            speech_end_frame = last
         if speech_end_frame is None:
             return
         speech_end_ms = (speech_end_frame + 1) * self.frame_ms
         turn = self.controller.begin_turn(len(self.controller.turns), speech_end_ms)
 
+        if pending_barge:
+            self.controller.note_cancellation("before_response", now_ms(), turn)
+            self.controller.barge_in(turn, now_ms(), "user_speech")
+            self.controller.finish_turn()
+            self.controller.state = State.IDLE
+            return
+
         transcript = self.asr.transcribe(user_audio)
         self.controller.note_asr(turn, now_ms(), transcript)
         turn.transcript = transcript
 
-        mic_frames = frames(mic_audio, self.frame_ms) if mic_audio is not None else []
         mic_index = min(len(mic_frames), (speech_end_frame or 0) + 1)
-        self.vad.reset()
+        self.mic_vad.reset()
         model_stream = self.model.stream(transcript)
         speech_stream = None
         buffer: list[str] = []
@@ -56,7 +70,7 @@ class Pipeline:
 
         while True:
             if mic_index < len(mic_frames):
-                event = self.vad.push(mic_frames[mic_index], mic_index)
+                event = self.mic_vad.push(mic_frames[mic_index], mic_index)
                 mic_index += 1
                 if self.realtime:
                     time.sleep(self.frame_ms / 1000.0)
@@ -119,6 +133,11 @@ class Pipeline:
     def noise_turn(self, speech_ms: int = 900, noise_ms: int = 2500) -> None:
         user = concat(silence(200), speech_like(speech_ms), silence(300))
         mic = concat(silence(200 + speech_ms + 100), noise(noise_ms, amplitude=0.012))
+        self.run_turn(user, mic)
+
+    def quick_barge_turn(self, speech_ms: int = 900, gap_ms: int = 100, barge_ms: int = 900) -> None:
+        user = concat(silence(200), speech_like(speech_ms), silence(gap_ms))
+        mic = concat(silence(200 + speech_ms + gap_ms), speech_like(barge_ms, pitch=220.0))
         self.run_turn(user, mic)
 
     def second_speaker_turn(self, speech_ms: int = 900, other_ms: int = 2000) -> None:

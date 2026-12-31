@@ -65,6 +65,7 @@ def noise_sweep(amplitudes: tuple[float, ...] = (0.012, 0.03, 0.05, 0.08)) -> li
         for label, adaptive in (("fixed", False), ("adaptive", True)):
             pipeline = Pipeline()
             pipeline.vad = EnergyVad(adaptive=adaptive)
+            pipeline.mic_vad = EnergyVad(adaptive=adaptive)
             user = concat(silence(200), speech_like(900), silence(300))
             mic = concat(silence(1200), noise(2500, amplitude=amplitude))
             pipeline.run_turn(user, mic)
@@ -78,6 +79,7 @@ def hangover_sweep(hangovers: tuple[int, ...] = (4, 6, 8, 9, 10, 11, 12, 16)) ->
     for hangover in hangovers:
         pipeline = Pipeline()
         pipeline.vad = EnergyVad(hangover_frames=hangover)
+        pipeline.mic_vad = EnergyVad(hangover_frames=hangover)
         pipeline.clean_turn()
         first_audio = pipeline.controller.turns[-1].first_audio_ms if pipeline.controller.turns else None
         probe = EnergyVad(hangover_frames=hangover)
@@ -107,6 +109,7 @@ def run(output: str | Path = DEFAULT_OUTPUT) -> dict:
     scenarios = [
         Scenario("clean turn", 5, lambda p: p.clean_turn(), False),
         Scenario("barge in", 3, lambda p: p.barge_turn(), True),
+        Scenario("barge inside the hangover", 3, lambda p: p.quick_barge_turn(), True),
         Scenario("noise only", 5, lambda p: p.noise_turn(), False),
         Scenario("second speaker", 5, lambda p: p.second_speaker_turn(), False),
     ]
@@ -155,7 +158,7 @@ def render(results: list[dict], sweep: list[dict] | None = None, hangover: list[
             "A barge in counts as false when it happens in a scenario where the user did not speak, which here means the "
             "noise and second speaker rows. Both run five attempts, so the false interruption rate is that count over five.",
             "",
-            "One reading note on the first table. In the three scenarios with a live microphone the model and speech stages "
+            "One reading note on the first table. In the four scenarios with a live microphone the model and speech stages "
             "share the loop with incoming audio, so their timings include that sharing and read higher than the clean turn "
             "row, which is the uncontended number. That is a property of this single threaded harness, not of the stages.",
             "",

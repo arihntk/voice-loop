@@ -6,21 +6,23 @@ Every latency below is measured in wall clock time from the end of the user's sp
 
 | Scenario | Turns | ASR p50 | ASR p95 | First token p50 | First token p95 | First audio p50 | First audio p95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| clean turn | 5 | 253.1 ms | 256.2 ms | 255.2 ms | 258.3 ms | 258.5 ms | 261.5 ms |
-| barge in | 3 | 248.8 ms | 253.5 ms | 270.9 ms | 275.8 ms | 314.5 ms | 319.2 ms |
-| noise only | 5 | 248.0 ms | 249.3 ms | 270.2 ms | 271.4 ms | 313.6 ms | 314.7 ms |
-| second speaker | 5 | 247.7 ms | 249.6 ms | 269.9 ms | 271.9 ms | 313.3 ms | 315.4 ms |
+| clean turn | 5 | 250.1 ms | 254.1 ms | 252.1 ms | 256.2 ms | 255.2 ms | 259.4 ms |
+| barge in | 3 | 254.4 ms | 254.6 ms | 276.6 ms | 276.9 ms | 320.0 ms | 320.7 ms |
+| barge inside the hangover | 3 | 114.9 ms | 116.5 ms | 137.2 ms | 138.8 ms | 180.8 ms | 182.6 ms |
+| noise only | 5 | 257.7 ms | 266.2 ms | 280.1 ms | 288.5 ms | 324.2 ms | 332.6 ms |
+| second speaker | 5 | 260.3 ms | 264.1 ms | 282.5 ms | 286.3 ms | 327.2 ms | 330.2 ms |
 
 | Scenario | Barge ins | Cancellations | Median decision delay | False interruptions |
 | --- | ---: | ---: | ---: | ---: |
 | clean turn | 0 | 0 | n/a | 0 |
-| barge in | 3 | 3 | 758.8 ms | 0 |
+| barge in | 3 | 3 | 764.6 ms | 0 |
+| barge inside the hangover | 3 | 3 | 307.2 ms | 0 |
 | noise only | 0 | 0 | n/a | 0 |
-| second speaker | 5 | 5 | 503.9 ms | 5 |
+| second speaker | 5 | 5 | 518.9 ms | 5 |
 
 A barge in counts as false when it happens in a scenario where the user did not speak, which here means the noise and second speaker rows. Both run five attempts, so the false interruption rate is that count over five.
 
-One reading note on the first table. In the three scenarios with a live microphone the model and speech stages share the loop with incoming audio, so their timings include that sharing and read higher than the clean turn row, which is the uncontended number. That is a property of this single threaded harness, not of the stages.
+One reading note on the first table. In the four scenarios with a live microphone the model and speech stages share the loop with incoming audio, so their timings include that sharing and read higher than the clean turn row, which is the uncontended number. That is a property of this single threaded harness, not of the stages.
 
 ## Background noise the fixed gate cannot survive
 
@@ -39,13 +41,13 @@ The hangover is how long the detector waits after the last speech frame before i
 
 | Hangover frames | Hangover ms | First audio ms | Cut off at the pause |
 | ---: | ---: | ---: | ---: |
-| 4 | 80 | 93.2 | 1 |
-| 6 | 120 | 131.3 | 1 |
-| 8 | 160 | 175.4 | 1 |
-| 9 | 180 | 196.1 | 1 |
-| 10 | 200 | 215.2 | 0 |
-| 11 | 220 | 232.9 | 0 |
-| 12 | 240 | 254.6 | 0 |
-| 16 | 320 | 338.4 | 0 |
+| 4 | 80 | 98.1 | 1 |
+| 6 | 120 | 138.5 | 1 |
+| 8 | 160 | 176.9 | 1 |
+| 9 | 180 | 202.3 | 1 |
+| 10 | 200 | 220.0 | 0 |
+| 11 | 220 | 240.7 | 0 |
+| 12 | 240 | 255.6 | 0 |
+| 16 | 320 | 346.0 | 0 |
 
 What these numbers are not. The speech recogniser, the language model and the speech synthesiser are scripted stand ins that return fixed text and synthetic frames, so their timings show the shape of the pipeline rather than the speed of a real stack. The voice activity detector and the barge in decision are real and run on real audio, so the interruption behaviour and the detection delay are measurements rather than simulations.
