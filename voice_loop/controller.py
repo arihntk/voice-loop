@@ -36,6 +36,7 @@ class Controller:
     turns: list[Turn] = field(default_factory=list)
     barges: list[dict] = field(default_factory=list)
     cancellations: list[dict] = field(default_factory=list)
+    rejections: list[dict] = field(default_factory=list)
 
     def begin_turn(self, index: int, speech_end_ms: float) -> Turn:
         turn = Turn(index=index, speech_end_ms=speech_end_ms)
@@ -62,6 +63,9 @@ class Controller:
         turn.cancelled_by = reason
         self.barges.append({"turn": turn.index, "at_ms": now_ms - turn.speech_end_ms, "reason": reason})
         self.state = State.LISTENING
+
+    def note_rejection(self, now_ms: float, turn: Turn) -> None:
+        self.rejections.append({"turn": turn.index, "at_ms": now_ms - turn.speech_end_ms})
 
     def note_cancellation(self, stage: str, now_ms: float, turn: Turn) -> None:
         self.cancellations.append({"turn": turn.index, "stage": stage, "at_ms": now_ms - turn.speech_end_ms})

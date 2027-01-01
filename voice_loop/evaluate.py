@@ -31,6 +31,7 @@ def _run_scenario(scenario: Scenario) -> dict:
     audio: list[float] = []
     barge_delays: list[float] = []
     barges = 0
+    rejections = 0
     cancellations = 0
     for _ in range(scenario.runs):
         pipeline = Pipeline()
@@ -43,6 +44,7 @@ def _run_scenario(scenario: Scenario) -> dict:
             if turn.first_audio_ms is not None:
                 audio.append(turn.first_audio_ms)
         barges += len(pipeline.controller.barges)
+        rejections += len({entry["turn"] for entry in pipeline.controller.rejections})
         cancellations += len(pipeline.controller.cancellations)
         barge_delays.extend(barge["at_ms"] for barge in pipeline.controller.barges)
     return {
@@ -52,6 +54,7 @@ def _run_scenario(scenario: Scenario) -> dict:
         "token": token,
         "audio": audio,
         "barges": barges,
+        "rejections": rejections,
         "cancellations": cancellations,
         "barge_delays": barge_delays,
         "expected": scenario.barge_expected,
@@ -144,14 +147,16 @@ def render(results: list[dict], sweep: list[dict] | None = None, hangover: list[
     lines.extend(
         [
             "",
-            "| Scenario | Barge ins | Cancellations | Median decision delay | False interruptions |",
-            "| --- | ---: | ---: | ---: | ---: |",
+            "| Scenario | Barge ins | Rejected as another voice | Cancellations | Median decision delay | False interruptions |",
+            "| --- | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
     for row in results:
         delay = f"{statistics.median(row['barge_delays']):.1f} ms" if row["barge_delays"] else "n/a"
         false = 0 if row["expected"] else row["barges"]
-        lines.append(f"| {row['name']} | {row['barges']} | {row['cancellations']} | {delay} | {false} |")
+        lines.append(
+            f"| {row['name']} | {row['barges']} | {row['rejections']} | {row['cancellations']} | {delay} | {false} |"
+        )
     lines.extend(
         [
             "",
@@ -164,9 +169,11 @@ def render(results: list[dict], sweep: list[dict] | None = None, hangover: list[
             "",
             "## Background noise the fixed gate cannot survive",
             "",
-            "The same scenario at rising noise levels, with the detector's fixed gate against one that calibrates a noise floor "
-            "from its first frames and keeps tracking it while nobody is speaking. The two agree at the quietest level and part "
-            "company above it, where the fixed gate interrupts every time and the adaptive one never does:",
+            "The same scenario at rising noise levels, with a fixed gate against one that calibrates a noise floor from its first frames. "
+            "Both now interrupt at every level above the quietest, because the microphone runs its own detector and that detector "
+            "calibrates on the silence before the noise starts, so it has nothing to calibrate against. An earlier version of this "
+            "table showed the adaptive gate holding, and that was measured when the microphone shared the user's detector, which had "
+            "already heard speech. The correction is the point: the floor only helps if the noise is present while it calibrates:",
             "",
             "| Noise amplitude | Fixed gate interruptions | Adaptive gate interruptions |",
             "| --- | ---: | ---: |",

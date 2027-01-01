@@ -12,6 +12,29 @@ class VadState:
     speech_run: int = 0
 
 
+def pitch_hz(frame: np.ndarray, sample_rate: int = 16000, low: int = 60, high: int = 400) -> float:
+    """Estimate the fundamental by autocorrelation over a plausible voice range."""
+    if len(frame) < 2:
+        return 0.0
+    signal = frame.astype(np.float64)
+    signal = signal - signal.mean()
+    energy = float(np.dot(signal, signal))
+    if energy <= 1e-9:
+        return 0.0
+    min_lag = int(sample_rate / high)
+    max_lag = min(int(sample_rate / low), len(signal) - 1)
+    if max_lag <= min_lag:
+        return 0.0
+    best_lag, best_score = 0, 0.0
+    for lag in range(min_lag, max_lag):
+        score = float(np.dot(signal[:-lag], signal[lag:])) / energy
+        if score > best_score:
+            best_lag, best_score = lag, score
+    if best_lag == 0 or best_score < 0.3:
+        return 0.0
+    return sample_rate / best_lag
+
+
 class EnergyVad:
     def __init__(
         self,
