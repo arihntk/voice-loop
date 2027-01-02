@@ -141,9 +141,9 @@ class Pipeline:
     def clean_turn(self, speech_ms: int = 900, tail_ms: int = 400) -> None:
         self.run_turn(concat(silence(200), speech_like(speech_ms), silence(tail_ms)))
 
-    def barge_turn(self, speech_ms: int = 900, gap_ms: int = 400, barge_ms: int = 900) -> None:
+    def barge_turn(self, speech_ms: int = 900, gap_ms: int = 400, barge_ms: int = 900, pitch: float = 180.0) -> None:
         user = concat(silence(200), speech_like(speech_ms), silence(gap_ms))
-        mic = concat(silence(200 + speech_ms + gap_ms), speech_like(barge_ms, pitch=180.0))
+        mic = concat(silence(200 + speech_ms + gap_ms), speech_like(barge_ms, pitch=pitch))
         self.run_turn(user, mic)
 
     def noise_turn(self, speech_ms: int = 900, noise_ms: int = 2500) -> None:

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import math
 from pathlib import Path
 import statistics
 
@@ -108,6 +109,22 @@ def hangover_sweep(hangovers: tuple[int, ...] = (4, 6, 8, 9, 10, 11, 12, 16)) ->
     return rows
 
 
+def pitch_tolerance_sweep(pitches: tuple[float, ...] = (95.0, 130.0, 160.0, 180.0, 200.0, 220.0, 240.0, 260.0)) -> list[dict]:
+    rows = []
+    for pitch in pitches:
+        pipeline = Pipeline()
+        pipeline.barge_turn(pitch=pitch)
+        rows.append(
+            {
+                "pitch": pitch,
+                "octaves": abs(math.log2(pitch / 180.0)),
+                "accepted": len(pipeline.controller.barges),
+                "rejected": len({entry["turn"] for entry in pipeline.controller.rejections}),
+            }
+        )
+    return rows
+
+
 def run(output: str | Path = DEFAULT_OUTPUT) -> dict:
     scenarios = [
         Scenario("clean turn", 5, lambda p: p.clean_turn(), False),
@@ -117,13 +134,23 @@ def run(output: str | Path = DEFAULT_OUTPUT) -> dict:
         Scenario("second speaker", 5, lambda p: p.second_speaker_turn(), False),
     ]
     results = [_run_scenario(scenario) for scenario in scenarios]
-    report = {"results": results, "sweep": noise_sweep(), "hangover": hangover_sweep()}
+    report = {
+        "results": results,
+        "sweep": noise_sweep(),
+        "hangover": hangover_sweep(),
+        "pitches": pitch_tolerance_sweep(),
+    }
     Path(output).parent.mkdir(parents=True, exist_ok=True)
-    Path(output).write_text(render(results, report["sweep"], report["hangover"]))
+    Path(output).write_text(render(results, report["sweep"], report["hangover"], report["pitches"]))
     return report
 
 
-def render(results: list[dict], sweep: list[dict] | None = None, hangover: list[dict] | None = None) -> str:
+def render(
+    results: list[dict],
+    sweep: list[dict] | None = None,
+    hangover: list[dict] | None = None,
+    pitches: list[dict] | None = None,
+) -> str:
     lines = [
         "# Stage latency and interruption behaviour",
         "",
@@ -196,6 +223,19 @@ def render(results: list[dict], sweep: list[dict] | None = None, hangover: list[
                 if row["latency"] is not None
                 else f"| {row['hangover']} | {row['hangover'] * 20} | n/a | {row['cut_off']} |"
                 for row in (hangover or [])
+            ],
+            "",
+            "## How far the pitch gate lets the user drift",
+            "",
+            "The gate compares the interrupting voice against the pitch the user was speaking at. A user who comes back in at a different pitch, "
+            "because they raised their voice or the estimate moved, should still be heard, so the sweep below walks the interrupting pitch away "
+            "from the user's own, in both directions, and shows where the gate closes. The user speaks at 180 Hz in this scenario, and the "
+            "threshold is 0.3 octaves:", "",
+            "| Interrupting pitch | Octaves from the user | Accepted | Rejected |",
+            "| ---: | ---: | ---: | ---: |",
+            *[
+                f"| {row['pitch']:.0f} Hz | {row['octaves']:.2f} | {row['accepted']} | {row['rejected']} |"
+                for row in (pitches or [])
             ],
             "",
             "What these numbers are not. The speech recogniser, the language model and the speech synthesiser are scripted "
